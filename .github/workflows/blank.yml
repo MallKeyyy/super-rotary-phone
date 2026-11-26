@@ -1,0 +1,49 @@
+name: Patch Timer APK (EN / VI / RU)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Unpack patcher & download tools
+        run: |
+          unzip -o timer-i18n-patcher.zip -d patcher
+          mkdir -p tools
+          curl -sSL -o tools/apktool.jar https://github.com/iBotPeaches/Apktool/releases/download/v2.10.0/apktool_2.10.0.jar
+          curl -sSL -o tools/baksmali.jar https://repo1.maven.org/maven2/org/smali/baksmali/2.5.2/baksmali-2.5.2.jar
+
+      - name: Decompile, patch, and compile helper
+        run: |
+          java -jar tools/apktool.jar d -f -o decoded timerunlocked.apk
+          ANDROID_JAR=$(ls -d "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -n 1)
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          mkdir -p build_helper/classes build_helper/dex
+          javac --release 11 -encoding UTF-8 -cp "$ANDROID_JAR" -d build_helper/classes patcher/src/com/stellar/app/LangHelper.java
+          "$BUILD_TOOLS/d8" --min-api 26 --lib "$ANDROID_JAR" --output build_helper/dex build_helper/classes/com/stellar/app/*.class
+          java -jar tools/baksmali.jar d build_helper/dex/classes.dex -o decoded/smali
+          python3 patcher/scripts/patch_smali.py decoded
+
+      - name: Rebuild, align, and sign APK
+        run: |
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          java -jar tools/apktool.jar b decoded -o unsigned.apk
+          "$BUILD_TOOLS/zipalign" -f -p 4 unsigned.apk aligned.apk
+          keytool -genkeypair -v -keystore debug.keystore -storepass android -alias timer3lang -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Timer3Lang, OU=Dev, O=Local, L=Local, ST=Local, C=US"
+          "$BUILD_TOOLS/apksigner" sign --ks debug.keystore --ks-pass pass:android --ks-key-alias timer3lang --key-pass pass:android --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --out timerunlocked-3lang-signed.apk aligned.apk
+          "$BUILD_TOOLS/apksigner" verify --verbose timerunlocked-3lang-signed.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timerunlocked-3lang-signed
+          path: timerunlocked-3lang-signed.apk
